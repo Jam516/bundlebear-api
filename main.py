@@ -53,6 +53,15 @@ def execute_sql(sql_string, **kwargs):
     conn.close()
   return results
 
+def normalize_metric_rows(rows, fields):
+  if not rows:
+    return 0
+  for row in rows:
+    for field in fields:
+      if row.get(field) is None:
+        row[field] = 0
+  return rows
+
 @app.before_request
 def check_auth():
     if request.endpoint not in ['account_deployer']:
@@ -870,9 +879,54 @@ def eip7702_x_erc4337():
   ORDER BY 1
   ''', time=timeframe, chain=chain)
 
+  eip7702_x_erc4337_userops_pct = normalize_metric_rows(execute_sql('''
+  SELECT
+  DATE,
+  PCT_EIP7702_USEROPS
+  FROM BUNDLEBEAR.DBT_KOFI.eip7702_4337_overlap_userops_pct_metric
+  WHERE TIMEFRAME = '{time}'
+  AND CHAIN = '{chain}'
+  ORDER BY 1
+  ''', time=timeframe, chain=chain), ["PCT_EIP7702_USEROPS"])
+
+  eip7702_x_erc4337_userops_gascost_pct = normalize_metric_rows(execute_sql('''
+  SELECT
+  DATE,
+  PCT_EIP7702_ACTUALGASCOST
+  FROM BUNDLEBEAR.DBT_KOFI.eip7702_4337_overlap_userops_actualgascost_pct_metric
+  WHERE TIMEFRAME = '{time}'
+  AND CHAIN = '{chain}'
+  ORDER BY 1
+  ''', time=timeframe, chain=chain), ["PCT_EIP7702_ACTUALGASCOST"])
+
+  eip7702_x_erc4337_actions_pct = normalize_metric_rows(execute_sql('''
+  SELECT
+  DATE,
+  PCT_USEROP_ACTIONS
+  FROM BUNDLEBEAR.DBT_KOFI.eip7702_4337_overlap_actions_pct_metric
+  WHERE TIMEFRAME = '{time}'
+  AND CHAIN = '{chain}'
+  ORDER BY 1
+  ''', time=timeframe, chain=chain), ["PCT_USEROP_ACTIONS"])
+
+  eip7702_x_erc4337_app_userops = normalize_metric_rows(execute_sql('''
+  SELECT
+  DATE,
+  PROJECT,
+  NUM_USEROPS
+  FROM BUNDLEBEAR.DBT_KOFI.eip7702_4337_overlap_apps_metric
+  WHERE TIMEFRAME = '{time}'
+  AND CHAIN = '{chain}'
+  ORDER BY 1,3 DESC
+  ''', time=timeframe, chain=chain), ["NUM_USEROPS"])
+
   response_data = {
     "eip7702_x_erc4337_userops": eip7702_x_erc4337_userops,
-    "eip7702_x_erc4337_accounts": eip7702_x_erc4337_accounts
+    "eip7702_x_erc4337_accounts": eip7702_x_erc4337_accounts,
+    "eip7702_x_erc4337_userops_pct": eip7702_x_erc4337_userops_pct,
+    "eip7702_x_erc4337_userops_gascost_pct": eip7702_x_erc4337_userops_gascost_pct,
+    "eip7702_x_erc4337_actions_pct": eip7702_x_erc4337_actions_pct,
+    "eip7702_x_erc4337_app_userops": eip7702_x_erc4337_app_userops
   }
   
   return jsonify(response_data)
