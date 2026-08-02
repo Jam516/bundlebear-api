@@ -7,7 +7,7 @@ import os
 
 REDIS_LINK = os.environ['REDIS']
 SNOWFLAKE_USER = os.environ['SNOWFLAKE_USER']
-SNOWFLAKE_PASS = os.environ['SNOWFLAKE_PASS']
+SNOWFLAKE_PRIVATE_KEY_FILE = "/etc/secrets/rsa_private_key.p8"
 SNOWFLAKE_ACCOUNT = os.environ['SNOWFLAKE_ACCOUNT']
 SNOWFLAKE_WAREHOUSE = os.environ['SNOWFLAKE_WAREHOUSE']
 API_PASSWORD = os.environ['API_PASSWORD']
@@ -32,11 +32,12 @@ def make_cache_key(*args, **kwargs):
 
 def execute_sql(sql_string, **kwargs):
   conn = snowflake.connector.connect(user=SNOWFLAKE_USER,
-                                     password=SNOWFLAKE_PASS,
                                      account=SNOWFLAKE_ACCOUNT,
                                      warehouse=SNOWFLAKE_WAREHOUSE,
                                      database="BUNDLEBEAR",
                                      schema="DBT_KOFI",
+                                     authenticator="SNOWFLAKE_JWT",
+                                     private_key_file=SNOWFLAKE_PRIVATE_KEY_FILE,
                                      disable_ocsp_checks=True)
 
   sql = sql_string.format(**kwargs)
