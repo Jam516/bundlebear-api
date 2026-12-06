@@ -13,7 +13,7 @@ SNOWFLAKE_WAREHOUSE = os.environ['SNOWFLAKE_WAREHOUSE']
 API_PASSWORD = os.environ['API_PASSWORD']
 
 config = {
-  "CACHE_TYPE": "redis",
+  "CACHE_TYPE": "RedisCache",
   "CACHE_DEFAULT_TIMEOUT": 57600,
   "CACHE_REDIS_URL": REDIS_LINK
 }
@@ -24,10 +24,27 @@ cache = Cache(app)
 CORS(app)
 
 
+# Allowed values for the query params that get interpolated into SQL.
+# Keep in sync with the chain tabs in bundlebear-app-v2 and the dbt models.
+ALLOWED_CHAINS = {
+  'all', 'arbitrum', 'arbitrum_nova', 'avalanche', 'base', 'bsc', 'celo',
+  'ethereum', 'gnosis', 'linea', 'optimism', 'polygon', 'unichain',
+  'worldchain'
+}
+ALLOWED_TIMEFRAMES = {'day', 'week', 'month'}
+DEFAULT_CHAIN = 'all'
+DEFAULT_TIMEFRAME = 'week'
+
+
 def make_cache_key(*args, **kwargs):
-  path = request.path
-  args = str(hash(frozenset(request.args.items())))
-  return (path + args).encode('utf-8')
+  # Deterministic across processes and restarts (Python's hash() is not),
+  # so every gunicorn worker shares the same Redis entries. Only the params
+  # the endpoints actually read are part of the key, with defaults filled in,
+  # so "/overview" and "/overview?chain=all&timeframe=week" share one entry
+  # and junk params can't fragment the cache.
+  chain = request.args.get('chain', DEFAULT_CHAIN)
+  timeframe = request.args.get('timeframe', DEFAULT_TIMEFRAME)
+  return f"{request.path}?chain={chain}&timeframe={timeframe}"
 
 
 def execute_sql(sql_string, **kwargs):
@@ -62,6 +79,15 @@ def normalize_metric_rows(rows, fields):
       if row.get(field) is None:
         row[field] = 0
   return rows
+
+@app.before_request
+def validate_params():
+  chain = request.args.get('chain')
+  if chain is not None and chain not in ALLOWED_CHAINS:
+    abort(400, description="Invalid chain")
+  timeframe = request.args.get('timeframe')
+  if timeframe is not None and timeframe not in ALLOWED_TIMEFRAMES:
+    abort(400, description="Invalid timeframe")
 
 @app.before_request
 def check_auth():
