@@ -3,7 +3,9 @@ from flask_cors import CORS
 from flask_caching import Cache
 import snowflake.connector
 from snowflake.connector import DictCursor
+from snowflake.connector.errors import ProgrammingError
 import os
+import threading
 
 REDIS_LINK = os.environ['REDIS']
 SNOWFLAKE_USER = os.environ['SNOWFLAKE_USER']
@@ -47,29 +49,58 @@ def make_cache_key(*args, **kwargs):
   return f"{request.path}?chain={chain}&timeframe={timeframe}"
 
 
-def execute_sql(sql_string, **kwargs):
-  conn = snowflake.connector.connect(user=SNOWFLAKE_USER,
+# One Snowflake connection per worker process, reused across queries and
+# requests. Opening a connection (JWT auth + session setup) costs far more than
+# the small metric queries themselves, and pages run 3-8 queries each.
+_conn = None
+_conn_lock = threading.Lock()
+# Snowflake error codes for an expired or invalid session token.
+SESSION_EXPIRED_ERRNOS = {390111, 390112, 390114}
+
+
+def _connect():
+  return snowflake.connector.connect(user=SNOWFLAKE_USER,
                                      account=SNOWFLAKE_ACCOUNT,
                                      warehouse=SNOWFLAKE_WAREHOUSE,
                                      database="BUNDLEBEAR",
                                      schema="DBT_KOFI",
                                      authenticator="SNOWFLAKE_JWT",
                                      private_key_file=SNOWFLAKE_PRIVATE_KEY_FILE,
+                                     client_session_keep_alive=True,
                                      disable_ocsp_checks=True)
 
+
+def get_connection(reset=False):
+  global _conn
+  with _conn_lock:
+    if reset and _conn is not None:
+      try:
+        _conn.close()
+      except Exception:
+        pass
+      _conn = None
+    if _conn is None or _conn.is_closed():
+      _conn = _connect()
+    return _conn
+
+
+def execute_sql(sql_string, **kwargs):
   sql = sql_string.format(**kwargs)
-  # res = conn.cursor(DictCursor).execute(sql)
-  # results = res.fetchall()
-  # conn.close()
-  try:
-    res = conn.cursor(DictCursor).execute(sql)
-    results = res.fetchall()
-  except Exception as e:
-    print(f"An error occurred while executing the SQL query: {sql}")
-    raise e
-  finally:
-    conn.close()
-  return results
+  for attempt in range(2):
+    try:
+      conn = get_connection(reset=attempt > 0)
+      with conn.cursor(DictCursor) as cur:
+        return cur.execute(sql).fetchall()
+    except Exception as e:
+      # A bad query won't succeed on retry; only reconnect for session/network
+      # failures (e.g. the shared session expired or the socket dropped).
+      is_query_error = (isinstance(e, ProgrammingError)
+                        and e.errno not in SESSION_EXPIRED_ERRNOS)
+      if attempt == 0 and not is_query_error:
+        print(f"Snowflake query failed, reconnecting and retrying: {e}")
+        continue
+      print(f"An error occurred while executing the SQL query: {sql}")
+      raise
 
 def normalize_metric_rows(rows, fields):
   if not rows:
@@ -91,7 +122,7 @@ def validate_params():
 
 @app.before_request
 def check_auth():
-    if request.endpoint not in ['account_deployer']:
+    if request.endpoint not in ['account_deployer', 'refresh_cache']:
         return None
 
     # Get the password from the request header
@@ -958,6 +989,47 @@ def eip7702_x_erc4337():
   
   return jsonify(response_data)
     
+# Pages to pre-load after a cache refresh: every dashboard at its cross-chain
+# view for each timeframe. Other chains fill the cache on first visit.
+WARM_TIMEFRAMES = ['week', 'month', 'day']
+
+
+def _cached_rules():
+  # Every GET route wrapped in @cache.memoize (those carry an `uncached` attribute).
+  return [rule for rule in app.url_map.iter_rules()
+          if hasattr(app.view_functions[rule.endpoint], 'uncached')]
+
+
+def _warm_cache():
+  client = app.test_client()
+  for rule in _cached_rules():
+    for timeframe in WARM_TIMEFRAMES:
+      url = f"{rule.rule}?chain=all&timeframe={timeframe}"
+      try:
+        res = client.get(url, headers={'X-API-Password': API_PASSWORD})
+        print(f"Cache warm {url}: {res.status_code}")
+      except Exception as e:
+        print(f"Cache warm {url} failed: {e}")
+
+
+@app.route('/refresh-cache', methods=['POST'])
+def refresh_cache():
+  """Drop all cached API responses and re-fill the popular ones.
+
+  Call this once the daily dbt run has finished, e.g.
+    curl -X POST -H "X-API-Password: $API_PASSWORD" https://bundlebear-api.onrender.com/refresh-cache
+  Add ?warm=false to only clear the cache.
+  """
+  rules = _cached_rules()
+  for rule in rules:
+    cache.delete_memoized(app.view_functions[rule.endpoint])
+  warm = request.args.get('warm', 'true').lower() != 'false'
+  if warm:
+    # Run in the background so the call returns before gunicorn's timeout.
+    threading.Thread(target=_warm_cache, daemon=True).start()
+  return jsonify({"cleared": len(rules), "warming": warm}), 202
+
+
 if __name__ == '__main__':
   app.run(host='0.0.0.0', port=81)
 
