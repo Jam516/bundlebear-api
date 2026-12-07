@@ -988,7 +988,46 @@ def eip7702_x_erc4337():
   }
   
   return jsonify(response_data)
-    
+
+@app.route('/quantum-safe-overview')
+@cache.memoize(make_name=make_cache_key)
+def quantum_safe_overview():
+  # Cross-chain only for now: a wallet is a bunker if it never transacted on
+  # any covered chain, so the chain/timeframe params are not used.
+  balances_chart = execute_sql('''
+  SELECT
+  CATEGORY,
+  CATEGORY_LABEL,
+  IS_SAFE,
+  USD_BALANCE,
+  NUM_WALLETS,
+  PCT_BALANCE
+  FROM BUNDLEBEAR.DBT_KOFI.QUANTUM_SAFE_OVERVIEW_BALANCES_METRIC
+  ORDER BY IS_SAFE, USD_BALANCE DESC
+  ''')
+
+  balances_breakdown = execute_sql('''
+  SELECT
+  BALANCE_BUCKET,
+  TOTAL_USD,
+  SAFE_USD,
+  EXPOSED_USD,
+  NUM_WALLETS,
+  NUM_SAFE_WALLETS,
+  SAFE_PCT,
+  EXPOSED_PCT,
+  SHARE_OF_SAFE_PCT
+  FROM BUNDLEBEAR.DBT_KOFI.QUANTUM_SAFE_OVERVIEW_BUCKETS_METRIC
+  ORDER BY BUCKET_ORDER
+  ''')
+
+  response_data = {
+    "balances_chart": balances_chart,
+    "balances_breakdown": balances_breakdown
+  }
+
+  return jsonify(response_data)
+
 # Pages to pre-load after a cache refresh: every dashboard at its cross-chain
 # view for each timeframe. Other chains fill the cache on first visit.
 WARM_TIMEFRAMES = ['week', 'month', 'day']
