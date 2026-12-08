@@ -1033,9 +1033,22 @@ def quantum_safe_overview():
   ORDER BY BUCKET_ORDER
   ''', chain=chain)
 
+  top_wallets = execute_sql('''
+  SELECT
+  WALLET_RANK,
+  ADDRESS,
+  USD_BALANCE,
+  CATEGORY,
+  CATEGORY_LABEL
+  FROM BUNDLEBEAR.DBT_KOFI.QUANTUM_SAFE_OVERVIEW_TOP_WALLETS_METRIC
+  WHERE CHAIN = '{chain}'
+  ORDER BY WALLET_RANK
+  ''', chain=chain)
+
   response_data = {
     "balances_chart": balances_chart,
-    "balances_breakdown": balances_breakdown
+    "balances_breakdown": balances_breakdown,
+    "top_wallets": top_wallets
   }
 
   return jsonify(response_data)
