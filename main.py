@@ -30,8 +30,13 @@ CORS(app)
 # Keep in sync with the chain tabs in bundlebear-app-v2 and the dbt models.
 ALLOWED_CHAINS = {
   'all', 'arbitrum', 'arbitrum_nova', 'avalanche', 'base', 'bsc', 'celo',
-  'ethereum', 'gnosis', 'linea', 'optimism', 'polygon', 'unichain',
-  'worldchain'
+  'ethereum', 'gnosis', 'linea', 'optimism', 'polygon', 'robinhood',
+  'unichain', 'worldchain'
+}
+# Chains in the dbt macro quantum_safe_chains(), plus 'all'.
+QUANTUM_SAFE_CHAINS = {
+  'all', 'ethereum', 'base', 'bsc', 'arbitrum', 'robinhood', 'polygon',
+  'avalanche', 'optimism'
 }
 ALLOWED_TIMEFRAMES = {'day', 'week', 'month'}
 DEFAULT_CHAIN = 'all'
@@ -992,8 +997,13 @@ def eip7702_x_erc4337():
 @app.route('/quantum-safe-overview')
 @cache.memoize(make_name=make_cache_key)
 def quantum_safe_overview():
-  # Cross-chain only for now: a wallet is a bunker if it never transacted on
-  # any covered chain, so the chain/timeframe params are not used.
+  # chain=all sums each wallet's balance across the covered chains; a single
+  # chain only counts the balance held on it. Either way a wallet is a bunker
+  # only if it never transacted on any covered chain. timeframe is not used.
+  chain = request.args.get('chain', 'all')
+  if chain not in QUANTUM_SAFE_CHAINS:
+    abort(400, description="Invalid chain for quantum-safe-overview")
+
   balances_chart = execute_sql('''
   SELECT
   CATEGORY,
@@ -1003,8 +1013,9 @@ def quantum_safe_overview():
   NUM_WALLETS,
   PCT_BALANCE
   FROM BUNDLEBEAR.DBT_KOFI.QUANTUM_SAFE_OVERVIEW_BALANCES_METRIC
+  WHERE CHAIN = '{chain}'
   ORDER BY IS_SAFE, USD_BALANCE DESC
-  ''')
+  ''', chain=chain)
 
   balances_breakdown = execute_sql('''
   SELECT
@@ -1018,8 +1029,9 @@ def quantum_safe_overview():
   EXPOSED_PCT,
   SHARE_OF_SAFE_PCT
   FROM BUNDLEBEAR.DBT_KOFI.QUANTUM_SAFE_OVERVIEW_BUCKETS_METRIC
+  WHERE CHAIN = '{chain}'
   ORDER BY BUCKET_ORDER
-  ''')
+  ''', chain=chain)
 
   response_data = {
     "balances_chart": balances_chart,
