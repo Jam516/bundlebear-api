@@ -1037,6 +1037,7 @@ def quantum_safe_overview():
   SELECT
   WALLET_RANK,
   ADDRESS,
+  LABEL,
   USD_BALANCE,
   CATEGORY,
   CATEGORY_LABEL
